@@ -4,6 +4,8 @@ require_relative './ffi.rb'
 
 #TODO: explicit drops?
 #TODO: privative methods
+#TODO: error classes
+
 
 module Hakuban
 
@@ -28,6 +30,19 @@ module Hakuban
 	end
 
 
+	@@logger_initialized = false
+
+	def self.logger_initialize(default_level, skip_if_already_initialized = false)
+		if @@logger_initialized and !skip_if_already_initialized
+			raise "Logger already initialized. This can't be done more than once. Make sure logger_initialize is called before any LocalNode gets constructed."  
+		end
+		if not @@logger_initialized
+			raise "Invalid default log level string"  if FFI::hakuban_logger_initialize(default_level) != 0
+			@@logger_initialized = true
+		end
+	end
+
+
 	class LocalNode
 
 		#TODO: explicit drop
@@ -35,7 +50,8 @@ module Hakuban
 		attr_reader :local_node_pointer  #todo: hide
 
 		def initialize(name=nil)
-			result = FFI::hakuban_local_node_new(name || "local")
+			Hakuban::logger_initialize("hakuban=warn", true)
+			result = FFI::hakuban_local_node_new(name || File.basename(caller_locations(0..1)[1].path))
 			Hakuban::raise_if_error(result)
 			@local_node_pointer = ::FFI::AutoPointer.new(result[:local_node_pointer], FFI::method(:hakuban_local_node_drop))
 		end
@@ -111,6 +127,11 @@ module Hakuban
 		def hash
 			[@tags.hash, @json.hash].hash
 		end
+
+		def inspect
+			"#<ObjectDescriptor @tags={%s}, @json=%p>"%[self.tags.map(&:inspect).join(","), self.json]
+		end
+
 	end
 	
 
@@ -213,12 +234,13 @@ module Hakuban
 		def drop
 			@object_observe_pointer.free
 			@object_observe_pointer = nil
-			@queues.values.each { |pointer| pointer.free }
 			@queues.clear
 		end
 
-		def manage(object_class, *object_constructor_params)
-			object_class::new(self, @descriptor, *object_constructor_params)
+		def manage(manager=nil)
+			manager ||= ObjectManager.new
+			manager.contract = self
+			manager
 		end
 
 	end
@@ -264,15 +286,20 @@ module Hakuban
 			@queues.delete(queue)
 		end
 
+		def inspect
+			"#<ObjectExpose #{@descriptor}>"
+		end
+
 		def drop
 			@object_expose_pointer.free
 			@object_expose_pointer = nil
-			@queues.values.each { |pointer| pointer.free }
 			@queues.clear
 		end
 
-		def manage(object_class, *object_constructor_params)
-			object_class::new(self, @descriptor, *object_constructor_params)
+		def manage(manager=nil)
+			manager ||= ObjectManager.new
+			manager.contract = self
+			manager
 		end
 
 	end
@@ -280,7 +307,7 @@ module Hakuban
 
 	class ObjectObserveState
 
-		attr_reader :data, :data_type, :data_version
+		attr_reader :data, :data_type, :data_version, :synchronized
 
 		def initialize(raw_state)
 			@raw_state = raw_state
@@ -302,7 +329,7 @@ module Hakuban
 		end
 
 		def inspect
-			"#<ObjectObserveState version=#{@data_version}>"
+			"#<ObjectObserveState @synchronized=%p @version=%p>"%[@synchronized, @data_version]
 		end
 
 	end
@@ -357,12 +384,13 @@ module Hakuban
 		def drop
 			@tag_observe_pointer.free
 			@tag_observe_pointer = nil
-			@queues.values.each { |pointer| pointer.free }
 			@queues.clear
 		end
 
-		def manage(object_class, *object_constructor_params)
-			ObjectManager::new(self, object_class, *object_constructor_params)
+		def manage(manager=nil)
+			manager ||= ObjectManager.new
+			manager.contract = self
+			manager
 		end
 
 	end
@@ -418,12 +446,13 @@ module Hakuban
 		def drop
 			@tag_expose_pointer.free
 			@tag_expose_pointer = nil
-			@queues.values.each { |pointer| pointer.free }
 			@queues.clear
 		end
 
-		def manage(object_class, *object_constructor_params)
-			ObjectManager::new(self, object_class, *object_constructor_params)
+		def manage(manager=nil)
+			manager ||= ObjectManager.new
+			manager.contract = self
+			manager
 		end
 
 	end
@@ -452,10 +481,10 @@ module Hakuban
 
 		#TODO: drop	
 
-		def initialize(url)
-			result = FFI::hakuban_tokio_websocket_connector_new(Tokio.pointer, url)
+		def initialize(local_node, url)
+			result = FFI::hakuban_tokio_websocket_connector_new(Tokio.pointer, local_node.local_node_pointer, url)
 			Hakuban::raise_if_error(result)
-			@websocket_connector_pointer = result[:websocket_connector_pointer]
+			@websocket_connector_pointer = ::FFI::AutoPointer.new(result[:websocket_connector_pointer], WebsocketConnector.generate_drop)
 		end
 
 		def start(local_node)
@@ -464,37 +493,98 @@ module Hakuban
 			self
 		end
 
+		def self.generate_drop
+			proc { |pointer|
+				FFI::hakuban_tokio_websocket_connector_drop(Tokio.pointer, pointer)
+			}
+		end
+
 	end
 
 
 	# convenience utils
 
-	class ObjectManager
+	#TODO: replace this mess (<Hash, dynamic mixings) with some "deref"
+	class ObjectManager < Hash
+
+		module ObservedObjectManager
+			def descriptor;                             self.values.first.descriptor;              end
+			def state;                                  self.values.first.state;                   end
+			def data;                                   self.values.first.data;                    end
+			def version;                                self.values.first.verison;                 end
+			def synchronized;                           self.values.first.synchronized;            end
+			def construct_object(contract, descriptor); ObservedObject.new(contract, descriptor);  end
+		end
+
+		module ExposedObjectManager
+			def descriptor;                             self.values.first.descriptor;              end
+			def state=(params);                         self.values.first.state = params;          end
+			def data=(params);                          self.values.first.data = params;           end
+			def state_set(params);                      self.values.first.state_set(params);       end
+			def data_set(params);                       self.values.first.data_set(params);        end
+			def construct_object(contract, descriptor); ExposedObject.new(contract, descriptor);   end
+		end
+
+		module ObservedTagManager
+			def construct_object(contract, descriptor); ObservedObject.new(contract, descriptor);  end
+		end
+
+		module ExposedTagManager
+			def construct_object(contract, descriptor); ExposedObject.new(contract, descriptor);  end
+		end
 		
 		attr_reader :objects, :contract
 
-		def initialize(contract, object_class, *object_constructor_params)
+		def contract=(contract)
+			raise "You can't change contracts, sorry."  if @contract
 			@contract = contract
-			@objects = {}
+			case @contract.class.name
+				when "Hakuban::ObjectObserve" then singleton_class.include(ObservedObjectManager)
+				when "Hakuban::ObjectExpose"  then singleton_class.include(ExposedObjectManager)
+				when "Hakuban::TagObserve" then singleton_class.include(ObservedTagManager)
+				when "Hakuban::TagExpose" then singleton_class.include(ExposedTagManager)
+				else raise
+			end
+
 			@queue = Queue.new
-			contract.send_events_to(@queue, :object)
+			@contract.send_events_to(@queue, :object)
+			if @contract.kind_of?(ObjectObserve) or @contract.kind_of?(ObjectExpose)
+				event, param, descriptor = @queue.pop				 
+				raise if event != :object or param != :insert or not descriptor
+				self[descriptor] = self.construct_object(@contract, descriptor)
+			end
+
 			@thread = Thread.new {
 				loop {
-					event = @queue.shift
-					case event[0..1]
+					event,param,descriptor = @queue.shift
+					case [event, param]
 					when [:control, :quit]
 						break
 					when [:object, :insert]
-						@objects[event[2]] = object_class.new(@contract, event[2], *object_constructor_params)
+						self[descriptor] = construct_object(@contract, descriptor)
+						object_insert(self[descriptor])
 					when [:object, :change]
-						@objects[event[2]].change  if @objects[event[2]].respond_to?(:change)
+						object_change(self[descriptor])
 					when [:object, :remove]
-						raise if not deleted = @objects.delete(event[2])
-						deleted.drop  if deleted.respond_to?(:drop)
+						object_remove(delete(descriptor))
 					end
 				}
 			}
 		end
+
+
+		def object_insert(object)
+			# noop default
+		end
+
+		def object_change(object)
+			# noop default
+		end
+
+		def object_remove(object)
+			# noop default
+		end
+
 
 		def drop
 			@contract.stop_sending_objects_events_to(@queue)
@@ -509,11 +599,10 @@ module Hakuban
 			def initialize(contract, descriptor)
 				@contract, @descriptor = contract, descriptor
 			end
-		end
-	
+		end	
 
-		#TODO: fix the arity thing...
-		module ObservedObject
+		#TODO: remove the arity thing...
+		class ObservedObject < ManagedObject
 			def state
 				if @contract.method(:object_state).arity == 1
 					@contract.object_state(@descriptor)
@@ -530,21 +619,27 @@ module Hakuban
 			end
 		end
 
-		module ExposedObject
-			def state=(state)
+		class ExposedObject < ManagedObject
+			def state_set(state)
 				if @contract.method(:set_object_state).arity == 4
 					@contract.set_object_state(@descriptor, *state)
 				else
 					@contract.set_object_state(*state)
 				end
 			end
-			def data=(value)
-				timestamp = Time.new.to_f.floor
+			def state=(state)
+				state_set(state)
+			end
+			def data_set(value)
+				timestamp = Time.new.to_f
 				if @contract.method(:set_object_state).arity == 4
 					@contract.set_object_state(@descriptor,[1, timestamp.floor, ((timestamp - timestamp.floor)*1000000000).floor, 0],[],value)
 				else 
 					@contract.set_object_state([1, timestamp.floor, ((timestamp - timestamp.floor)*1000000000).floor, 0],[],value)
 				end
+			end
+			def data=(value)
+				data_set(value)
 			end
 		end
 	end

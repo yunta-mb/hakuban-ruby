@@ -32,6 +32,7 @@ module Hakuban::FFI
 	
 	class FFIObjectExposeState < FFI::Struct
 		layout :version_length, :size_t, :version, :pointer, :data_type_length, :size_t, :data_type, :pointer, :raw_length, :size_t, :raw, :pointer
+		attr_accessor :data_type_strings
 	
 		def self.construct(version, data_type, data)
 			state = FFIObjectExposeState::new
@@ -40,7 +41,8 @@ module Hakuban::FFI
 			state[:version].write_array_of_int64(version)
 			state[:data_type_length] = data_type.size
 			state[:data_type] = FFI::MemoryPointer.new(:pointer, data_type.size)
-			state[:data_type].write_array_of_pointer(data_type.map {|string| FFI::MemoryPointer.from_string(string)})
+			state.data_type_strings = data_type.map {|string| FFI::MemoryPointer.from_string(string)}
+			state[:data_type].write_array_of_pointer(state.data_type_strings)
 			state[:raw] = FFI::MemoryPointer.from_string(data)
 			state[:raw_length] = data.size
 			state
@@ -61,7 +63,8 @@ module Hakuban::FFI
 	
 	class FFIObjectDescriptor < FFI::Struct
 		layout :tags_count, :size_t, :tags, :pointer, :json, :pointer
-	
+		attr_accessor :tags_strings
+		
 		def tags
 			self[:tags].read_array_of_pointer(self[:tags_count]).map { |string| JSON.parse(string.read_string()) }	# does this copy the string? 
 		end
@@ -71,12 +74,11 @@ module Hakuban::FFI
 		end
 	
 		def self.construct(tags,json)
-			tags_strings = tags.map { |tag| JSON.dump(tag) }
-			tags_strings_array = FFI::MemoryPointer.new(:pointer, tags_strings.size)
-			tags_strings_array.write_array_of_pointer(tags_strings.map {|string| FFI::MemoryPointer.from_string(string)})
 			descriptor = FFIObjectDescriptor.new
 			descriptor[:tags_count] = tags.size
-			descriptor[:tags] = tags_strings_array
+			descriptor.tags_strings = tags.map { |tag| FFI::MemoryPointer.from_string(JSON.dump(tag)) }
+			descriptor[:tags] = FFI::MemoryPointer.new(:pointer, descriptor.tags_strings.size)
+			descriptor[:tags].write_array_of_pointer(descriptor.tags_strings)
 			descriptor[:json] = FFI::MemoryPointer.from_string(JSON.dump(json))
 			descriptor
 		end
@@ -146,7 +148,9 @@ module Hakuban::FFI
 	attach_function :hakuban_object_callback_unregister, [ :pointer ], :void, blocking: true
 
 	attach_function :hakuban_tokio_init_multi_thread, [ :size_t ], :pointer
-	attach_function :hakuban_tokio_websocket_connector_new, [ :pointer, :string ], FFITokioWebsocketConnectorNewResult.by_value
-	attach_function :hakuban_tokio_websocket_connector_start, [ :pointer, :pointer, :pointer ], :void
+	attach_function :hakuban_tokio_websocket_connector_new, [ :pointer, :pointer, :string ], FFITokioWebsocketConnectorNewResult.by_value
+	attach_function :hakuban_tokio_websocket_connector_drop, [ :pointer, :pointer ], :void
+
+	attach_function :hakuban_logger_initialize, [ :string ], :uint8
 
 end
