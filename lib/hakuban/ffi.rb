@@ -118,7 +118,7 @@ module Hakuban::FFI
 	#callback :tag_callback, [ :pointer, FFITagDescriptor.by_value, :uint8 ], :void
 
 	attach_function :hakuban_local_node_new, [ :string ], FFILocalNodeNewResult.by_value
-	attach_function :hakuban_local_node_drop, [ :pointer ], :void
+	attach_function :hakuban_local_node_drop, [ :pointer ], :void, blocking: true
 
 	attach_function :hakuban_object_observe_new, [ :pointer, FFIObjectDescriptor.by_value ], FFIObjectObserveResult.by_value, blocking: true
 	attach_function :hakuban_object_observe_drop, [ :pointer ], :void, blocking: true
@@ -149,7 +149,7 @@ module Hakuban::FFI
 
 	attach_function :hakuban_tokio_init_multi_thread, [ :size_t ], :pointer
 	attach_function :hakuban_tokio_websocket_connector_new, [ :pointer, :pointer, :string ], FFITokioWebsocketConnectorNewResult.by_value
-	attach_function :hakuban_tokio_websocket_connector_drop, [ :pointer, :pointer ], :void
+	attach_function :hakuban_tokio_websocket_connector_drop, [ :pointer, :pointer ], :void, blocking: true
 
 	attach_function :hakuban_logger_initialize, [ :string ], :uint8
 
