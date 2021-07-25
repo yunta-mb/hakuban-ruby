@@ -2,15 +2,10 @@ require 'hakuban'
 require_relative './cpu-usage.rb'
 
 
-class Utilization < Hakuban::ObjectManager::ManagedObject
-	include Hakuban::ObjectManager::ObservedObject
-	include Hakuban::ObjectManager::ExposedObject
-	
-	attr_reader :id
 
-	def initialize(contract, descriptor)
-		super
-		@id = descriptor.json["id"]
+class UtilizationManager < Hakuban::ObjectManager
+	def object_insert(object)
+		object.id = object.descriptor.json["id"]
 	end
 end
 
@@ -18,17 +13,17 @@ end
 id = "#{$$}@#{`hostname`.strip}"
 
 hakuban = Hakuban::LocalNode.new
-connector = Hakuban::WebsocketConnector.new("ws://localhost:3001").start(hakuban)
-all_utilizations = hakuban.tag("utilizations").observe.manage(Utilization)
-my_utilization = hakuban.object(["utilizations"],{id: id}).expose.manage(Utilization)
+connector = Hakuban::WebsocketConnector.new(hakuban, "ws://localhost:3001")
+all_utilizations = hakuban.tag("utilizations").observe.manage(UtilizationManager.new)
+my_utilization = hakuban.object(["utilizations"],{id: id}).expose.manage(UtilizationManager.new)
 
 previous_cpu_usage_state = nil
 loop {
 	previous_cpu_usage_state, cpu_usage = CPU::current_usage(previous_cpu_usage_state)
-	my_utilization.data = [cpu_usage]
+	my_utilization.data = {"percentage"=>cpu_usage}  if cpu_usage
 
-	utilizations = all_utilizations.objects.values.sort_by(&:id).map { |utilization|
-		[utilization.id, utilization.data&.first]
+	utilizations = all_utilizations.values.sort_by(&:id).map { |utilization|
+		[utilization.id, utilization.data&.dig("percentage")]
 	}.select { |id, utilization| utilization }
 	next sleep 1 if utilizations.empty?
 

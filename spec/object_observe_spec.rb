@@ -11,7 +11,7 @@ RSpec.describe Hakuban::ObjectObserve do
 		node = Hakuban::LocalNode.new
 		object_observe = node.object([],"xxx").observe
 		object_expose = node.object([], "xxx").expose
-		expect(object_expose.set_object_state([1], [], "data")).to be true
+		expect(object_expose.set_object_state([1], "data")).to be true
 		state = object_observe.object_state
 		expect(state.data).to eq "data"
 		expect(state.version).to eq [1]

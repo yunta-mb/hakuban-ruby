@@ -18,7 +18,7 @@ RSpec.describe Hakuban::TagExpose do
 		node = Hakuban::LocalNode.new
 		tag_expose = node.tag("xxx").expose
 		object_observe = node.object(["xxx"], "a").observe
-		expect(tag_expose.set_object_state(object_observe.descriptor, [1], [], "data")).to be true
+		expect(tag_expose.set_object_state(object_observe.descriptor, [1], "data")).to be true
 		state = object_observe.object_state
 		expect(state.data).to eq "data"
 		expect(state.version).to eq [1]

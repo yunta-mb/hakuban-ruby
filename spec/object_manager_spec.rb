@@ -11,7 +11,7 @@ RSpec.describe Hakuban::ObjectManager do
 		object_expose_managed = node.object(["xxx"], "a").expose.manage(TestObjectManager.new)
 		sleep 1
 		expect(tag_observe_managed.size).to eq(1)
-		object_expose_managed.state = [0], [], "data1"
+		object_expose_managed.state = [0], "data1"
 		expect(tag_observe_managed.values.first.data).to eq("data1")
 		state = tag_observe_managed.values.first.state
 		expect(state.version).to eq([0])
@@ -34,7 +34,7 @@ RSpec.describe Hakuban::ObjectManager do
 		tag_expose_managed = node.tag("xxx").expose.manage(TestObjectManager.new)
 		object_observe_managed = node.object(["xxx"], "a").observe.manage(TestObjectManager.new)
 		expect(tag_expose_managed.size).to eq(1)
-		tag_expose_managed[object_observe_managed.descriptor].state = [0], [], "data1"
+		tag_expose_managed[object_observe_managed.descriptor].state = [0], "data1"
 		expect(object_observe_managed.data).to eq("data1")
 		state = object_observe_managed.state
 		expect(state.version).to eq([0])
