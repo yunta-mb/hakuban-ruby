@@ -16,7 +16,7 @@ loop {
 	my_utilization.set_object_state([Time.new.to_f],{ "percentage"=>cpu_usage })    if cpu_usage
 
 	all_utilizations.object_descriptors.map { |descriptor|
-		if data = all_utilizations.object_state(descriptor).data
+		if data = all_utilizations.object_state(descriptor)&.data
 			puts "#{descriptor.json["id"]} -> #{data["percentage"]}"
 		end
 	}

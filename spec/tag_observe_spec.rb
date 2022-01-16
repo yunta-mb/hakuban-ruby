@@ -27,14 +27,18 @@ RSpec.describe Hakuban::TagObserve do
 	it "receives events" do
 		node = Hakuban::LocalNode.new
 		tag_observe = node.tag("xxx").observe
-		tag_observe_events = Queue.new
-		tag_observe.send_objects_events_to(tag_observe_events)
+
+		tag_observe_events = Queue.new		
+		events = tag_observe.events
+		events.callback_register { |descriptor, action| tag_observe_events.push([action, descriptor]) }
+
 		Thread.new {
 			sleep 0.1
 			object_expose = node.object(["xxx"], "a").expose
 			sleep 0.1
 			object_expose.drop
 		}
+		
 		expect(tag_observe_events.shift).to eq [:insert, Hakuban::ObjectDescriptor.new(["xxx"], "a")]
 		expect(tag_observe_events.shift).to eq [:change, Hakuban::ObjectDescriptor.new(["xxx"], "a")]
 		expect(tag_observe_events.shift).to eq [:change, Hakuban::ObjectDescriptor.new(["xxx"], "a")]

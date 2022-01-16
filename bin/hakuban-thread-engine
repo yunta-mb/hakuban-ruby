@@ -1,0 +1,45 @@
+#!/bin/env ruby
+
+require 'slop'
+require 'hakuban/thread'
+require 'socket'
+
+STDOUT.sync = true
+
+
+OPTIONS = Slop.parse { |o|
+	o.string '-c', '--connect', "Hakuban upstream address (default: ws://127.0.0.1:3001)", default: "ws://127.0.0.1:3001"
+	o.string '-n', '--name', "Node name (default: engine-PID)", default: "engine##{$$}@#{Socket.gethostname}"
+	o.array '-e', '--engines', "engines to start, a glob pattern matched against class name (default: *)", delimiter: ",", default: ["*"]
+	o.bool '-d', '--debug', 'Show debug messages'
+	o.on '-h', '--help' do puts o; exit end
+}
+
+
+Hakuban.logger_initialize("hakuban=debug")  if OPTIONS.debug?
+$hakuban = Hakuban::LocalNode.new(name: OPTIONS["name"])
+connector = Hakuban::WebsocketConnector.new($hakuban, OPTIONS["connect"])
+
+	
+OPTIONS.arguments.each { |to_require|
+	require to_require
+}
+
+started_engines = OPTIONS[:engines].map { |engine_name_pattern|
+	Hakuban::Engine.engines.select { |engine_class|
+		File.fnmatch(engine_name_pattern, engine_class.name)
+	}
+}.flatten.uniq.map { |engine_class|
+	engine_class.new
+}.each { |engine|
+	engine.start($hakuban)
+	puts "Started engine: #{engine.class.name}"
+}
+
+sleep
+
+started_engines.each { |engine|
+	engine.stop
+	puts "Stopped engine: #{engine.class.name}"
+}
+

@@ -7,9 +7,13 @@ RSpec.describe Hakuban::ObjectObserve do
 	#this one's nasty. there is no reader for "active" state, but we rely on events being fired for the change of it.
 	it "receives events" do  
 		node = Hakuban::LocalNode.new
-		object_observe_events = []
+
 		object_observe = node.object([], "xxx").observe
-		object_observe.send_events_to(object_observe_events)
+
+		object_observe_events = []
+		events = object_observe.events
+		events.callback_register { |descriptor, action| object_observe_events.push([action, descriptor]) }
+
 		expect(object_observe_events.shift).to eq [:insert, object_observe.descriptor]
 		#expect(object_observe.assigned).to be false   # ACTIVE
 		object_expose = node.object([], "xxx").expose

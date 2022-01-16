@@ -22,15 +22,28 @@ RSpec.describe Hakuban::ObjectObserve do
 		node = Hakuban::LocalNode.new
 		object_observe_events = []
 		object_observe = node.object([], "xxx").observe
-		object_observe.send_events_to(object_observe_events)
+		
+		object_observe_events = Queue.new		
+		events = object_observe.events
+		events.callback_register { |descriptor, action| object_observe_events.push([action, descriptor]) }
+
 		expect(object_observe_events.shift).to eq [:insert, object_observe.descriptor]
-		#expect(object_observe.assigned).to be false   # ACTIVE
+		expect(object_observe.object_state).to be_nil
+
 		object_expose = node.object([], "xxx").expose
-		#expect(object_expose.assigned).to be true   # ACTIVE
+		expect(object_expose.assignment).to be > 0
 		expect(object_observe_events.shift).to eq [:change, object_expose.descriptor]
+		expect(object_observe.object_state).to be_nil
+
+		expect(object_expose.set_object_state([1], "data", assignment: object_expose.assignment)).to be true
+		expect(object_observe_events.shift).to eq [:change, object_expose.descriptor]
+		expect(object_observe.object_state).not_to be_nil
+		expect(object_observe.object_state.synchronized).to be == 0
+
 		object_expose.drop
-		#expect(object_expose.assigned).to be false   # ACTIVE
 		expect(object_observe_events.shift).to eq [:change, object_observe.descriptor]
+		expect(object_observe.object_state).not_to be_nil
+		expect(object_observe.object_state.synchronized).to be > 0
 	end
 
 end

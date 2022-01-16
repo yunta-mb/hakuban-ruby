@@ -1,6 +1,5 @@
 require 'json'
 require 'ffi'
-require 'msgpack'
 
 
 # all functions which can trigger synchronuous callbacks, and those which wait on rust locks are "blocking: true" to avoid deadlock on GIL
@@ -26,10 +25,18 @@ module Hakuban::FFI
 		layout :error, :uint8, :tag_expose_pointer, :pointer
 	end
 	
-	class FFIObjectObserveState < FFI::Struct
-		layout :synchronized, :uint8, :version_length, :size_t, :version, :pointer, :data_type_length, :size_t, :data_type, :pointer, :raw_length, :size_t, :raw, :pointer, :raw_arc, :pointer
+	class FFIObjectObserveStateGetVersionResult < FFI::Struct
+		layout :version_length, :size_t, :version_elements, :pointer
 	end
-	
+
+	class FFIObjectObserveStateGetDataTypeResult < FFI::Struct
+		layout :type_length, :size_t, :type_elements, :pointer
+	end
+
+	class FFIObjectObserveStateGetDataResult < FFI::Struct
+		layout :data_length, :size_t, :data_bytes, :pointer
+	end
+
 	class FFIObjectExposeState < FFI::Struct
 		layout :version_length, :size_t, :version, :pointer, :data_type_length, :size_t, :data_type, :pointer, :raw_length, :size_t, :raw, :pointer
 		attr_accessor :data_type_strings
@@ -58,7 +65,7 @@ module Hakuban::FFI
 	end
 	
 	class FFITagObserveObjectStateBorrowResult < FFI::Struct
-		layout :error, :uint8, :state, FFIObjectObserveState.by_value
+		layout :error, :uint8, :state, :pointer
 	end
 	
 	class FFIObjectDescriptor < FFI::Struct
@@ -122,30 +129,41 @@ module Hakuban::FFI
 
 	attach_function :hakuban_object_observe_new, [ :pointer, FFIObjectDescriptor.by_value ], FFIObjectObserveResult.by_value, blocking: true
 	attach_function :hakuban_object_observe_drop, [ :pointer ], :void, blocking: true
-	attach_function :hakuban_object_observe_state_borrow, [ :pointer ], FFIObjectObserveState.by_value, blocking: true
-	attach_function :hakuban_object_observe_changes_callback_register, [ :pointer, :object_callback, :pointer ], :pointer, blocking: true
-
+	attach_function :hakuban_object_observe_state_borrow, [ :pointer ], :pointer, blocking: true
+	attach_function :hakuban_object_observe_events_get, [ :pointer ], :pointer, blocking: true
+	                 
 	attach_function :hakuban_object_expose_new, [ :pointer, FFIObjectDescriptor.by_value], FFIObjectExposeResult.by_value, blocking: true
 	attach_function :hakuban_object_expose_drop, [ :pointer ], :void, blocking: true
-	attach_function :hakuban_object_expose_state, [ :pointer, FFIObjectExposeState.by_value ], FFIObjectExposeStateResult.by_value, blocking: true
-	attach_function :hakuban_object_expose_assigned, [ :pointer ], :uint8, blocking: true
-	attach_function :hakuban_object_expose_changes_callback_register, [ :pointer, :object_callback, :pointer ], :pointer, blocking: true
+	attach_function :hakuban_object_expose_state, [ :pointer, FFIObjectExposeState.by_value, :uint64 ], FFIObjectExposeStateResult.by_value, blocking: true
+	attach_function :hakuban_object_expose_assignment, [ :pointer ], :uint64, blocking: true
+	attach_function :hakuban_object_expose_desynchronize, [ :pointer, :uint64 ], :void, blocking: true
+	attach_function :hakuban_object_expose_events_get, [ :pointer ], :pointer, blocking: true
 
 	attach_function :hakuban_tag_observe_new, [ :pointer, FFITagDescriptor.by_value ], FFITagObserveResult.by_value, blocking: true
 	attach_function :hakuban_tag_observe_drop, [ :pointer ], :void, blocking: true
 	attach_function :hakuban_tag_observe_object_descriptors_borrow, [ :pointer ], FFIObjectDescriptors.by_value, blocking: true
 	attach_function :hakuban_tag_observe_object_state_borrow, [ :pointer, FFIObjectDescriptor.by_value ], FFITagObserveObjectStateBorrowResult.by_value, blocking: true
-	attach_function :hakuban_tag_observe_objects_changes_callback_register, [ :pointer, :object_callback, :pointer ], :pointer, blocking: true
+	attach_function :hakuban_tag_observe_events_get, [ :pointer ], :pointer, blocking: true
 
 	attach_function :hakuban_tag_expose_new, [ :pointer, FFITagDescriptor.by_value ], FFITagExposeResult.by_value, blocking: true
 	attach_function :hakuban_tag_expose_drop, [ :pointer ], :void, blocking: true
 	attach_function :hakuban_tag_expose_object_descriptors_borrow, [ :pointer ], FFIObjectDescriptors.by_value, blocking: true
-	attach_function :hakuban_tag_expose_object_state, [ :pointer, FFIObjectDescriptor.by_value, FFIObjectExposeState.by_value ], FFIObjectExposeStateResult.by_value, blocking: true
-	attach_function :hakuban_tag_expose_objects_changes_callback_register, [ :pointer, :object_callback, :pointer ], :pointer, blocking: true
+	attach_function :hakuban_tag_expose_object_state, [ :pointer, FFIObjectDescriptor.by_value, FFIObjectExposeState.by_value, :uint64 ], FFIObjectExposeStateResult.by_value, blocking: true
+	attach_function :hakuban_tag_expose_object_assignment, [ :pointer, FFIObjectDescriptor.by_value ], :uint64, blocking: true
+	attach_function :hakuban_tag_expose_object_desynchronize, [ :pointer, FFIObjectDescriptor.by_value, :uint64 ], :void, blocking: true
+	attach_function :hakuban_tag_expose_events_get, [ :pointer ], :pointer, blocking: true
 
-	attach_function :hakuban_object_observe_state_return, [ FFIObjectObserveState.by_value ], :void
+	attach_function :hakuban_object_observe_state_get_synchronized, [ :pointer ], :uint64
+	attach_function :hakuban_object_observe_state_get_data_version, [ :pointer ], FFIObjectObserveStateGetVersionResult.by_value
+	attach_function :hakuban_object_observe_state_get_data_type, [ :pointer ], FFIObjectObserveStateGetDataTypeResult.by_value
+	attach_function :hakuban_object_observe_state_get_data, [ :pointer ], FFIObjectObserveStateGetDataResult.by_value
+
+	attach_function :hakuban_object_descriptor_events_callback_register, [ :pointer, :object_callback, :pointer ], :pointer, blocking: true
+	attach_function :hakuban_object_descriptor_events_callback_unregister, [ :pointer ], :void, blocking: true
+	attach_function :hakuban_object_descriptor_events_return, [ :pointer ], :void, blocking: true
+
+	attach_function :hakuban_object_observe_state_return, [ :pointer ], :void
 	attach_function :hakuban_object_descriptors_return, [ FFIObjectDescriptors.by_value ], :void
-	attach_function :hakuban_object_callback_unregister, [ :pointer ], :void, blocking: true
 
 	attach_function :hakuban_tokio_init_multi_thread, [ :size_t ], :pointer
 	attach_function :hakuban_tokio_websocket_connector_new, [ :pointer, :pointer, :string ], FFITokioWebsocketConnectorNewResult.by_value

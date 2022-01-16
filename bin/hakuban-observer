@@ -1,0 +1,56 @@
+#!/bin/env ruby
+
+require 'slop'
+require 'pp'
+require 'hakuban/async'
+
+
+OPTIONS = Slop.parse { |o|
+	o.string '-c', '--connect', "Hakuban upstream address (default: ws://127.0.0.1:3001)", default: "ws://127.0.0.1:3001"
+	o.string '-o', '--object', "Object descriptor"
+	o.array '-t', '--tag', "Tag descriptor(s)"
+	o.bool '-d', '--debug', 'Show debug messages'
+	o.on '-h', '--help' do puts o; exit end
+}
+
+Hakuban.logger_initialize("hakuban=debug")  if OPTIONS.debug?
+hakuban = Hakuban::LocalNode.new(name: OPTIONS["name"])
+connector = Hakuban::WebsocketConnector.new(hakuban, OPTIONS["connect"])
+
+observe_contract = if OPTIONS["object"]
+	json = JSON.load(OPTIONS["object"])
+	tags = OPTIONS["tag"].map { |tag| JSON.load(tag) }
+	hakuban.object(tags, json).observe
+else
+	tag = OPTIONS["tag"].map { |tag| JSON.load(tag) }
+	hakuban.tag(tag[0]).observe
+end		
+
+
+def print_event(descriptor, event)
+	puts "-"*120
+	puts "Event: " + event
+	puts "Descriptor: "
+	descriptor.tags.each { |tag|
+		puts "\tTags: " + JSON.dump(tag.json)
+	}
+	puts "\tJSON: " + JSON.dump(descriptor.json)
+end
+
+Async {
+			
+	observe_contract.async { |object|
+		print_event(object.descriptor, "create")
+		while object.next_change
+			print_event(object.descriptor, "change")
+			if state = object.state
+				puts "Version: " + state.version.inspect
+				puts "Last synchronized: " + state.synchronized.to_s + "ms ago"
+				puts "Data:\n"
+				pp state.data
+			end
+		end
+		print_event(object.descriptor, "drop")
+	}
+
+}

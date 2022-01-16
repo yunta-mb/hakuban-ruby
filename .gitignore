@@ -8,5 +8,6 @@
 /tmp/
 /vendor/
 
+hakuban-*.gem
 # rspec failure tracking
 .rspec_status
