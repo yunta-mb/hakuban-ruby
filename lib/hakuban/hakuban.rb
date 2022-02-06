@@ -56,7 +56,7 @@ module Hakuban
 				[["JSON"]+data_type, JSON.dump(data)] 
 			}
 			@default_deserializer = lambda { |data_type, data| 
-				raise "Expected JSON serialized data, got: #{dat_type}"  if data_type[0] != "JSON"
+				raise "Expected JSON serialized data, got: #{data_type}"  if data_type[0] != "JSON"
 				[data_type[1..-1], JSON.load(data)] 
 			}
 			Hakuban::logger_initialize("hakuban=warn", true)
