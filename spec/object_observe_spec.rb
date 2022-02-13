@@ -24,7 +24,7 @@ RSpec.describe Hakuban::ObjectObserve do
 		object_observe = node.object([], "xxx").observe
 		
 		object_observe_events = Queue.new		
-		events = object_observe.events
+		events = object_observe.new_callback_event_queue
 		events.callback_register { |descriptor, action| object_observe_events.push([action, descriptor]) }
 
 		expect(object_observe_events.shift).to eq [:insert, object_observe.descriptor]

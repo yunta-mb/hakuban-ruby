@@ -29,7 +29,7 @@ RSpec.describe Hakuban::TagObserve do
 		tag_observe = node.tag("xxx").observe
 
 		tag_observe_events = Queue.new		
-		events = tag_observe.events
+		events = tag_observe.new_callback_event_queue
 		events.callback_register { |descriptor, action| tag_observe_events.push([action, descriptor]) }
 
 		Thread.new {

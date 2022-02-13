@@ -29,7 +29,7 @@ RSpec.describe Hakuban::TagExpose do
 		tag_expose = node.tag("xxx").expose
 	
 		tag_expose_events = Queue.new
-		events = tag_expose.events
+		events = tag_expose.new_callback_event_queue
 		events.callback_register { |descriptor, action| tag_expose_events.push([action, descriptor]) }	
 		
 		Thread.new {

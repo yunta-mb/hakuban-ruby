@@ -14,6 +14,7 @@ module Hakuban
 
 		def initialize(contract, object_class, block)
 			@contract = contract
+			@objects_mutex = Mutex.new
 			@objects = {}
 			@running_handlers = {}
 			@event_queue = Queue.new
@@ -23,59 +24,74 @@ module Hakuban
 			@ffi_callback = proc { |descriptor, action|
 				@event_queue << Event.new(action: action, descriptor: descriptor)
 			}
-			@ffi_events = @contract.events
+			@ffi_events = @contract.new_callback_event_queue
 			@ffi_events.callback_register(&@ffi_callback)
 
 			@async = async_run {
-				while event = @event_queue.shift
-					case event.action
-					when :insert
-						raise  if @objects[event.descriptor]
-						@objects[event.descriptor] = object_class.new(@contract, event.descriptor)
-						@event_queue << Event.new(action: :handler_start, descriptor: event.descriptor)  if block
-					when :change
-						raise  if not @objects[event.descriptor]
-						@objects[event.descriptor].do_change(:change)
-					when :remove
-						raise  if not @objects[event.descriptor]
-						@objects[event.descriptor].do_change(:remove)
-						@objects.delete(event.descriptor)
-					when :handler_start
-						if (object = @objects[event.descriptor]) and !object.handler_already_run and !@running_handlers[event.descriptor]
-							descriptor_for_lambda = event.descriptor	
-							@running_handlers[event.descriptor] = async_run {
-								object.run(block)
-								@event_queue << Event.new(action: :handler_finished, descriptor: descriptor_for_lambda)  if @event_queue
-							}
+				while @event_queue and event = @event_queue.shift
+					@objects_mutex.synchronize {
+						case event.action
+						when :insert
+							raise  if @objects[event.descriptor]
+							@objects[event.descriptor] = object_class.new(@contract, event.descriptor)
+							@event_queue << Event.new(action: :handler_start, descriptor: event.descriptor)  if block
+						when :change
+							raise  if not @objects[event.descriptor]
+							@objects[event.descriptor].do_change(:change)
+						when :remove
+							raise  if not @objects[event.descriptor]
+							@objects[event.descriptor].do_change(:remove)
+							@objects.delete(event.descriptor)
+						when :handler_start
+							if (object = @objects[event.descriptor]) and !object.handler_already_run and !@running_handlers[event.descriptor]
+								descriptor_for_lambda = event.descriptor	
+								@running_handlers[event.descriptor] = async_run {
+									object.run(block)
+									@event_queue << Event.new(action: :handler_finished, descriptor: descriptor_for_lambda)  if @event_queue
+								}
+							end
+						when :handler_finished
+							raise  if not @running_handlers[event.descriptor]
+							@running_handlers.delete(event.descriptor)
+							@event_queue << Event.new(action: :handler_start, descriptor: event.descriptor)  if @objects[event.descriptor]
+						when :drop
+							@ffi_events.callback_unregister
+							@objects.values.each { |object| object.do_change(:remove) }
+							while @running_handlers.size > 0
+								event = @event_queue.shift
+								@running_handlers.delete(event.descriptor)  if event.action == :handler_finished
+							end
+							@event_queue.clear
+							@objects.clear
+							@contract.drop
+							@contract, @event_queue = nil, nil
+							break
 						end
-					when :handler_finished
-						raise  if not @running_handlers[event.descriptor]
-						@running_handlers.delete(event.descriptor)
-						@event_queue << Event.new(action: :handler_start, descriptor: event.descriptor)  if @objects[event.descriptor]
-					when :drop
-						@ffi_events.callback_unregister
-						@objects.values.each { |object| object.do_change(:remove) }
-						while @running_handlers.size > 0
-							event = @event_queue.shift
-							@running_handlers.delete(event.descriptor)  if event.action == :handler_finished
-						end
-						@event_queue.clear
-						@objects.clear
-						@contract.drop
-						@contract, @event_queue = nil, nil
-						break
-					end
+					}
 				end
 			}
 		end
 
-		def objects; @objects; end
-		def object; @objects.values.first; end	
+
+		def objects
+			@objects_mutex.synchronize {
+				@objects.dup
+			}
+		end
+
+		
+		def object
+			@objects_mutex.synchronize {
+				@objects.values.first
+			}
+		end	
+
 
 		def drop
 			drop_nonblock
 			async_join(@async)
 		end
+
 
 		def drop_nonblock
 			if @contract

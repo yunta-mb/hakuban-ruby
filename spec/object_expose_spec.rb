@@ -23,7 +23,7 @@ RSpec.describe Hakuban::ObjectExpose do
 		object_expose = node.object([], "xxx").expose
 
 		object_expose_events = Queue.new		
-		events = object_expose.events
+		events = object_expose.new_callback_event_queue
 		events.callback_register { |descriptor, action| object_expose_events.push([action, descriptor]) }
 
 		expect(object_expose_events.shift).to eq [:insert, object_expose.descriptor]

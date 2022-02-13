@@ -2,6 +2,7 @@ require 'set'
 require 'ostruct'
 
 require_relative './ffi.rb'
+require_relative './event-queue.rb'
 
 #TODO: explicit drops?
 #TODO: privative methods
@@ -215,36 +216,6 @@ module Hakuban
 	end
 
 
-	class ObjectDescriptorEvents
-		def initialize(pointer)
-			@events_pointer = ::FFI::AutoPointer.new(pointer, proc { |ptr| FFI.hakuban_object_descriptor_events_return(ptr) })
-		end
-
-		# WARNING: this callback may be run from a separate, non-ruby, thread
-		def callback_register(&callback)
-			ffi_callback = proc { |_userdata, ffi_descriptor, ffi_action|
-				action = Hakuban::action_int_to_symbol(ffi_action)
-				descriptor = ObjectDescriptor.from_ffi(ffi_descriptor)
-				callback.call(descriptor, action)
-			}
-			@callback_pointer = ::FFI::AutoPointer.new(
-				FFI::hakuban_object_descriptor_events_callback_register(@events_pointer, ffi_callback, ::FFI::Pointer::NULL),
-				proc { |ptr| FFI::hakuban_object_descriptor_events_callback_unregister(ptr) }
-			)
-		end
-
-		def callback_unregister
-			@callback_pointer.free
-			@callback_pointer = nil
-		end
-
-		def drop
-			@events_pointer.free
-			@events_pointer = nil
-		end
-
-	end
-
 	class ObjectObserve
 
 		attr_reader :descriptor
@@ -253,6 +224,7 @@ module Hakuban
 			@local_node, @descriptor, @deserializer = local_node, descriptor, deserializer
 			result = FFI::hakuban_object_observe_new(@local_node.local_node_pointer, descriptor.to_ffi)
 			Hakuban::raise_if_error(result)
+			@queues = []
 			@object_observe_pointer = ::FFI::AutoPointer.new(result[:object_observe_pointer], proc { |ptr| FFI::hakuban_object_observe_drop(ptr) })
 		end
 
@@ -265,9 +237,16 @@ module Hakuban
 			end
 		end
 
-		def events
+		def new_callback_event_queue
 			raise "Attempt to use after 'drop'"  if not @object_observe_pointer
-			ObjectDescriptorEvents.new(FFI::hakuban_object_observe_events_get(@object_observe_pointer))
+			ObjectDescriptorCallbackEventQueue.new(FFI::hakuban_object_observe_events_get(@object_observe_pointer))
+		end 
+
+		def new_event_queue
+			raise "Attempt to use after 'drop'"  if not @object_observe_pointer
+			queue = ObjectDescriptorEventQueue.new(self)
+			@queues << queue
+			queue
 		end
 
 		def inspect
@@ -277,6 +256,8 @@ module Hakuban
 		def drop
 			@object_observe_pointer.free
 			@object_observe_pointer = nil
+			@queues.each(&:close)  #is this atomic?
+			@queues.clear
 		end
 
 		def dropped?
@@ -294,6 +275,7 @@ module Hakuban
 			@local_node, @descriptor, @serializer = local_node, descriptor, serializer
 			result = FFI::hakuban_object_expose_new(@local_node.local_node_pointer, descriptor.to_ffi)
 			Hakuban::raise_if_error(result)
+			@queues = []
 			@object_expose_pointer = ::FFI::AutoPointer.new(result[:object_expose_pointer], FFI::method(:hakuban_object_expose_drop))
 		end
 
@@ -319,9 +301,16 @@ module Hakuban
 			FFI::hakuban_object_expose_desynchronize(@object_expose_pointer, assignment)
 		end
 
-		def events
+		def new_callback_event_queue
 			raise "Attempt to use after 'drop'"  if not @object_expose_pointer
-			ObjectDescriptorEvents.new(FFI::hakuban_object_expose_events_get(@object_expose_pointer))
+			ObjectDescriptorCallbackEventQueue.new(FFI::hakuban_object_expose_events_get(@object_expose_pointer))
+		end
+
+		def new_event_queue
+			raise "Attempt to use after 'drop'"  if not @object_expose_pointer
+			queue = ObjectDescriptorEventQueue.new(self)
+			@queues << queue
+			queue
 		end
 
 		def inspect
@@ -331,7 +320,8 @@ module Hakuban
 		def drop
 			@object_expose_pointer.free
 			@object_expose_pointer = nil
-		end
+			@queues.each(&:close)  #is this atomic?
+			@queues.clear		end
 
 		def dropped?
 			@object_expose_pointer.nil?
@@ -394,6 +384,7 @@ module Hakuban
 			@local_node, @descriptor, @deserializer = local_node, descriptor, deserializer
 			result = FFI::hakuban_tag_observe_new(@local_node.local_node_pointer, @descriptor.to_ffi)
 			Hakuban::raise_if_error(result)
+			@queues = []
 			@tag_observe_pointer = ::FFI::AutoPointer.new(result[:tag_observe_pointer], FFI::method(:hakuban_tag_observe_drop))
 		end
 
@@ -413,14 +404,23 @@ module Hakuban
 			ObjectObserveState.new(result[:state], @deserializer)
 		end
 
-		def events
+		def new_callback_event_queue
 			raise "Attempt to use after 'drop'"  if not @tag_observe_pointer
-			ObjectDescriptorEvents.new(FFI::hakuban_tag_observe_events_get(@tag_observe_pointer))
+			ObjectDescriptorCallbackEventQueue.new(FFI::hakuban_tag_observe_events_get(@tag_observe_pointer))
+		end
+
+		def new_event_queue
+			raise "Attempt to use after 'drop'"  if not @tag_observe_pointer
+			queue = ObjectDescriptorEventQueue.new(self)
+			@queues << queue
+			queue
 		end
 
 		def drop
 			@tag_observe_pointer.free
 			@tag_observe_pointer = nil
+			@queues.each(&:close)  #is this atomic?
+			@queues.clear
 		end
 
 		def dropped?
@@ -438,6 +438,7 @@ module Hakuban
 			@local_node, @descriptor, @serializer = local_node, descriptor, serializer
 			result = FFI::hakuban_tag_expose_new(@local_node.local_node_pointer, descriptor.to_ffi)
 			Hakuban::raise_if_error(result)
+			@queues = []
 			@tag_expose_pointer = ::FFI::AutoPointer.new(result[:tag_expose_pointer], FFI::method(:hakuban_tag_expose_drop))
 		end
 
@@ -472,14 +473,23 @@ module Hakuban
 			FFI::hakuban_tag_expose_object_desynchronize(@tag_expose_pointer, object_descriptor.to_ffi, assignment)
 		end
 
-		def events
+		def new_callback_event_queue
 			raise "Attempt to use after 'drop'"  if not @tag_expose_pointer
-			ObjectDescriptorEvents.new(FFI::hakuban_tag_expose_events_get(@tag_expose_pointer))
+			ObjectDescriptorCallbackEventQueue.new(FFI::hakuban_tag_expose_events_get(@tag_expose_pointer))
+		end
+
+		def new_event_queue
+			raise "Attempt to use after 'drop'"  if not @tag_expose_pointer
+			queue = ObjectDescriptorEventQueue.new(self)
+			@queues << queue
+			queue
 		end
 
 		def drop
 			@tag_expose_pointer.free
 			@tag_expose_pointer = nil
+			@queues.each(&:close)  #is this atomic?
+			@queues.clear
 		end
 
 		def dropped?
