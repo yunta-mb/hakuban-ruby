@@ -2,8 +2,6 @@
 
 require 'ostruct'
 
-require_relative './ffi.rb'
-
 
 module Hakuban
 

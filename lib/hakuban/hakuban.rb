@@ -1,7 +1,6 @@
 require 'set'
 require 'ostruct'
 
-require_relative './ffi.rb'
 require_relative './event-queue.rb'
 
 #TODO: explicit drops?
@@ -33,9 +32,14 @@ module Hakuban
 	end
 
 
+	def self.hakuban_initialize
+		require_relative './ffi.rb'
+	end
+
 	@@logger_initialized = false
 
 	def self.logger_initialize(default_level, skip_if_already_initialized = false)
+		::Hakuban::hakuban_initialize
 		if @@logger_initialized and !skip_if_already_initialized
 			raise "Logger already initialized. This can't be done more than once. Make sure logger_initialize is called before any LocalNode gets constructed."  
 		end
@@ -53,6 +57,7 @@ module Hakuban
 		attr_reader :local_node_pointer  #todo: hide
 
 		def initialize(name: nil)
+			::Hakuban::hakuban_initialize
 			@default_serializer = lambda { |data_type, data| 
 				[["JSON"]+data_type, JSON.dump(data)] 
 			}

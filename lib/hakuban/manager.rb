@@ -6,17 +6,55 @@ require 'ostruct'
 
 module Hakuban
 
+	class ObjectManagerBuilder
+
+		def initialize(contract)
+			@contract = contract
+			@on_exception_policy = :retry
+			@retry_backoff = [0.01, 0.1, 1.0, 10.0]
+			@terminate_on_deactivation = false
+		end
+
+
+		def on_exception(policy)
+			@on_exception_policy = policy
+			self
+		end	
+
+
+		def terminate_on_deactivation
+			@terminate_on_deactivation = true
+			self
+		end
+
+
+		def retry_backoff(*times)
+			@retry_backoff = times.flatten
+			self
+		end
+
+	
+		def build(manager_class, block)
+			raise "don't use build() directly, use .with_thread {} or .with_async {} instead"  if not manager_class
+			manager_class.new(@contract, block, @retry_backoff, @terminate_on_deactivation, @on_exception_policy)
+		end
+
+	end
+
+
 	class ObjectManager
 
 		attr_reader :contract
 
 		class Event < OpenStruct; end
+		class HandlerException < OpenStruct; end
 
-		def initialize(contract, object_class, block)
+		def initialize(contract, block, retry_backoff, terminate_on_deactivation, on_exception_policy)
 			@contract = contract
+			object_class = @contract.class.const_get(:ManagedObject)
 			@objects_mutex = Mutex.new
-			@objects = {}
-			@running_handlers = {}
+			@existing_objects = {}  #TODO: turn this into a WeakMap, to keep object if external code still holds reference to it
+			@active_objects = {}
 			@event_queue = Queue.new
 
 			# This callback gets called from a separate thread, with no async reactor running.
@@ -31,38 +69,82 @@ module Hakuban
 				while @event_queue and event = @event_queue.shift
 					@objects_mutex.synchronize {
 						case event.action
-						when :insert
-							raise  if @objects[event.descriptor]
-							@objects[event.descriptor] = object_class.new(@contract, event.descriptor)
-							@event_queue << Event.new(action: :handler_start, descriptor: event.descriptor)  if block
-						when :change
-							raise  if not @objects[event.descriptor]
-							@objects[event.descriptor].do_change(:change)
-						when :remove
-							raise  if not @objects[event.descriptor]
-							@objects[event.descriptor].do_change(:remove)
-							@objects.delete(event.descriptor)
-						when :handler_start
-							if (object = @objects[event.descriptor]) and !object.handler_already_run and !@running_handlers[event.descriptor]
-								descriptor_for_lambda = event.descriptor	
-								@running_handlers[event.descriptor] = async_run {
-									object.run(block)
-									@event_queue << Event.new(action: :handler_finished, descriptor: descriptor_for_lambda)  if @event_queue
-								}
+						when :insert, :change, :remove, :stopped, :timer
+							object = @existing_objects[event.descriptor] ||= object_class.new(@contract, event.descriptor)
+							if !object.running and object.async
+								error = async_join(object.async)
+								object.async = nil
+								if object.last_exception_at
+									interval_since_last_exception = Time.new - object.last_exception_at
+									heal_multiplier = 10.0
+									object.current_delay_index -= (interval_since_last_exception / (retry_backoff[-1]*heal_multiplier)).floor
+									object.current_delay_index = 0  if object.current_delay_index < 0
+								end
+								if error.kind_of? HandlerException
+									case on_exception_policy
+									when :raise
+										raise error.exception
+									when :retry
+										object.last_exception_at = Time.new
+										object.earliest_next_run = Time.new + retry_backoff[object.current_delay_index]
+										lambda_sleep_time = object.earliest_next_run - Time.new
+										lambda_descriptor = event.descriptor
+										async_run { 
+											sleep lambda_sleep_time
+											@event_queue << Event.new(action: :timer, descriptor: lambda_descriptor)  if @event_queue
+										}  #TODO: do we have to join this?
+										object.current_delay_index += 1  if object.current_delay_index < retry_backoff.size - 1
+									#when :ignore_failing_descriptor
+									#when :drop_contract
+									end
+								end
 							end
-						when :handler_finished
-							raise  if not @running_handlers[event.descriptor]
-							@running_handlers.delete(event.descriptor)
-							@event_queue << Event.new(action: :handler_start, descriptor: event.descriptor)  if @objects[event.descriptor]
+							if object.check_active
+								if block and !object.running and (!object.earliest_next_run or Time.new >= object.earliest_next_run)
+									descriptor_for_lambda = event.descriptor
+									object.running = true
+							 		object.async = async_run do
+							 			object.run(block)
+									rescue Async::Stop
+										nil
+									rescue Exception => e
+										$stderr.puts "Exception in hakuban manager lambda: #{e}"
+										$stderr.puts "Contract: "+@contract.inspect
+										$stderr.puts "Descriptor: "+descriptor_for_lambda.inspect
+										$stderr.puts "Backtrace:\n\t#{e.backtrace.join("\n\t")}"
+										HandlerException.new(exception: e)  # exception has to wrapped here to stop async from throwing on join
+									ensure
+										object.running = false
+							 			@event_queue << Event.new(action: :stopped, descriptor: descriptor_for_lambda)  if @event_queue
+									end
+								end
+								@active_objects[event.descriptor] ||= object
+								object.change
+							else
+								@active_objects.delete(event.descriptor)
+								if object.running
+									object.stop
+									async_stop(object.async)  if terminate_on_deactivation
+								else
+									@existing_objects.delete(event.descriptor)
+								end
+							end
 						when :drop
 							@ffi_events.callback_unregister
-							@objects.values.each { |object| object.do_change(:remove) }
-							while @running_handlers.size > 0
+							@active_objects.clear
+							@existing_objects.dup.each { |descriptor, object| 
+								if object.running
+									object.stop
+									async_stop(object.async)  if terminate_on_deactivation
+								else
+									@existing_objects.delete(descriptor)
+								end
+							}
+							while @existing_objects.size > 0
 								event = @event_queue.shift
-								@running_handlers.delete(event.descriptor)  if event.action == :handler_finished
+								@existing_objects.delete(event.descriptor)  if event.action == :stopped
 							end
 							@event_queue.clear
-							@objects.clear
 							@contract.drop
 							@contract, @event_queue = nil, nil
 							break
@@ -75,14 +157,14 @@ module Hakuban
 
 		def objects
 			@objects_mutex.synchronize {
-				@objects.dup
+				@active_objects.dup
 			}
 		end
 
 		
 		def object
 			@objects_mutex.synchronize {
-				@objects.values.first
+				@active_objects.values.first
 			}
 		end	
 
@@ -102,20 +184,20 @@ module Hakuban
 
 
 
-	class ManagedObject
+	class ManagedObjectBase
 
-		attr_reader :descriptor, :async, :handler_already_run
+		attr_reader :descriptor
+		attr_accessor :running, :async, :last_exception_at, :current_delay_index, :earliest_next_run
 
 
 		def initialize(contract, descriptor)
 			@contract,@descriptor = contract, descriptor
 			@changes = Queue.new
-			@handler_already_run = false
+			@current_delay_index = 0
 		end		
 
 
 		def run(handler)
-			@handler_already_run = true
 			handler.call(self)
 		end
 
@@ -125,15 +207,19 @@ module Hakuban
 			loop {
 				case @changes.shift
 				when :change then return true
-				when :remove then return false
+				when :stop then return false
 				end
 			}
 		end
 
 
-		def do_change(change)
-			@changes.push(change)
+		def change
+			@changes.push(:change)
 		end		
+
+		def stop
+			@changes.push(:stop)
+		end
 
 	end
 
@@ -141,7 +227,7 @@ module Hakuban
 
 	class ObjectObserve
 
-		class ObservedObject < 	ManagedObject
+		class ManagedObject < ManagedObjectBase
 
 			def state
 				@contract.object_state
@@ -151,6 +237,15 @@ module Hakuban
 				@contract.object_state&.data
 			end
 
+			def check_active
+				!!state
+			end
+
+		end
+
+
+		def manage
+			ObjectManagerBuilder.new(self)
 		end
 
 	end
@@ -158,7 +253,7 @@ module Hakuban
 
 	class ObjectExpose
 
-		class ExposedObject < ManagedObject
+		class ManagedObject < ManagedObjectBase
 
 			def initialize(contract, descriptor)
 				super(contract, descriptor)
@@ -201,6 +296,15 @@ module Hakuban
 				set_data(value)
 			end
 
+			def check_active
+				assigned?
+			end
+
+		end
+
+		
+		def manage
+			ObjectManagerBuilder.new(self)
 		end
 
 	end
@@ -208,7 +312,7 @@ module Hakuban
 
 	class TagObserve
 
-		class ObservedObject < 	ManagedObject
+		class ManagedObject < ManagedObjectBase
 
 			def state
 				@contract.object_state(@descriptor)
@@ -218,6 +322,15 @@ module Hakuban
 				@contract.object_state(@descriptor)&.data
 			end
 
+			def check_active
+				!!state
+			end
+
+		end
+
+		
+		def manage
+			ObjectManagerBuilder.new(self)
 		end
 
 	end
@@ -225,7 +338,7 @@ module Hakuban
 
 	class TagExpose
 
-		class ExposedObject < 	ManagedObject
+		class ManagedObject < ManagedObjectBase
 
 			def initialize(contract, descriptor)
 				super(contract, descriptor)
@@ -268,6 +381,15 @@ module Hakuban
 				set_data(value)
 			end
 
+			def check_active
+				assigned?
+			end
+
+		end
+
+		
+		def manage
+			ObjectManagerBuilder.new(self)
 		end
 
 	end
