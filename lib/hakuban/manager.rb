@@ -48,6 +48,9 @@ module Hakuban
 
 		class Event < OpenStruct; end
 		class HandlerException < OpenStruct; end
+		if not defined?(:Async)
+			module Async; class Stop < Exception; end; end  #in case Async is not included, meh
+		end  
 
 		def initialize(contract, block, retry_backoff, terminate_on_deactivation, on_exception_policy)
 			@contract = contract

@@ -2,7 +2,7 @@
 
 require 'slop'
 require 'pp'
-require 'hakuban/async'
+require 'hakuban/thread'
 
 
 OPTIONS = Slop.parse { |o|
@@ -27,30 +27,38 @@ else
 end		
 
 
-def print_event(descriptor, event)
-	puts "-"*120
-	puts "Event: " + event
-	puts "Descriptor: "
-	descriptor.tags.each { |tag|
-		puts "\tTags: " + JSON.dump(tag.json)
-	}
-	puts "\tJSON: " + JSON.dump(descriptor.json)
+def print_event(descriptor, event, more)
+	if $subsequent 
+		puts ','
+	else
+		$subsequent = true
+	end
+	puts '{'
+	puts '"event": "%s",'%[event]
+	puts '"descriptor_json": %s,'%[JSON.dump(descriptor.json)]
+	puts '"descriptor_tags": [%s],'%[descriptor.tags.map { |tag| JSON.dump(tag.json) }.join(",")]
+	puts more  if more
+	puts '}'
 end
 
-Async {
-			
-	observe_contract.async { |object|
-		print_event(object.descriptor, "create")
-		while object.next_change
-			print_event(object.descriptor, "change")
-			if state = object.state
-				puts "Version: " + state.version.inspect
-				puts "Last synchronized: " + state.synchronized.to_s + "ms ago"
-				puts "Data:\n"
-				pp state.data
-			end
-		end
-		print_event(object.descriptor, "drop")
-	}
 
+puts "["
+
+contract = observe_contract.manage.with_thread { |object|
+	print_event(object.descriptor, "create", nil)
+	while object.next_change
+		print_event(object.descriptor, "change", 
+			if state = object.state
+				[
+					'"version": %s,'%[JSON.dump(state.version)],
+					'"last_sync_ms_ago": %s,'%[JSON.dump(state.synchronized)],
+					'"data": %s,'%[JSON.dump(state.data)],
+				].join("\n")
+			end
+		)
+	end
+	print_event(object.descriptor, "drop", nil)
 }
+
+$stdin.read(1)
+puts "]"

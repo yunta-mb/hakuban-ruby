@@ -8,7 +8,7 @@ Async do
 	connector = Hakuban::WebsocketConnector.new(hakuban, "ws://localhost:3001")
 
 
-	my_utilization = hakuban.object(["utilizations"],{id: id}).expose.async { |object|
+	my_utilization = hakuban.object(["utilizations"],{id: id}).expose.manage.with_async { |object|
 		previous_cpu_usage_state = nil
 		loop {
 			previous_cpu_usage_state, cpu_usage = CPU::current_usage(previous_cpu_usage_state)
@@ -18,7 +18,7 @@ Async do
 	}
 
 
-	all_utilizations = hakuban.tag("utilizations").observe.async { |object|
+	all_utilizations = hakuban.tag("utilizations").observe.manage.with_async { |object|
 		while object.next_change
 			print "\e[2J\e[f" #TODO: make this more friendly, save state, etc.
 
