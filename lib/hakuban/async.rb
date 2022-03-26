@@ -17,6 +17,12 @@ module Hakuban
 		def async_stop(task)
 			task.stop	
 		end
+
+		def async_filter_out_stop_exception
+			yield
+		rescue Async::Stop
+			nil
+		end
 		
 	end
 

@@ -17,6 +17,10 @@ module Hakuban
 			thread.kill
 		end
 		
+		def async_filter_out_stop_exception
+			yield
+		end
+		
 	end
 
 

@@ -48,9 +48,7 @@ module Hakuban
 
 		class Event < OpenStruct; end
 		class HandlerException < OpenStruct; end
-		if not defined?(:Async)
-			module Async; class Stop < Exception; end; end  #in case Async is not included, meh
-		end  
+
 
 		def initialize(contract, block, retry_backoff, terminate_on_deactivation, on_exception_policy)
 			@contract = contract
@@ -107,9 +105,9 @@ module Hakuban
 									descriptor_for_lambda = event.descriptor
 									object.running = true
 							 		object.async = async_run do
-							 			object.run(block)
-									rescue Async::Stop
-										nil
+										async_filter_out_stop_exception {
+							 				object.run(block)
+										}
 									rescue Exception => e
 										$stderr.puts "Exception in hakuban manager lambda: #{e}"
 										$stderr.puts "Contract: "+@contract.inspect
