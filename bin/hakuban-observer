@@ -1,64 +1,68 @@
 #!/bin/env ruby
 
 require 'slop'
-require 'pp'
-require 'hakuban/thread'
+require 'hakuban'
+require 'set'
 
 
 OPTIONS = Slop.parse { |o|
 	o.string '-c', '--connect', "Hakuban upstream address (default: ws://127.0.0.1:3001)", default: "ws://127.0.0.1:3001"
 	o.string '-o', '--object', "Object descriptor"
-	o.array '-t', '--tag', "Tag descriptor(s)"
+	o.array '-t', '--tag', "Tag descriptor(s)", delimiter: nil
 	o.bool '-d', '--debug', 'Show debug messages'
 	o.on '-h', '--help' do puts o; exit end
 }
 
 Hakuban.logger_initialize("hakuban=debug")  if OPTIONS.debug?
-hakuban = Hakuban::LocalNode.new(name: OPTIONS["name"])
-connector = Hakuban::WebsocketConnector.new(hakuban, OPTIONS["connect"])
+exchange = Hakuban::LocalExchange.new(name: OPTIONS["name"])
+connector = Hakuban::WebsocketConnector.new(exchange, OPTIONS["connect"])
 
 observe_contract = if OPTIONS["object"]
 	json = JSON.load(OPTIONS["object"])
 	tags = OPTIONS["tag"].map { |tag| JSON.load(tag) }
-	hakuban.object(tags, json).observe
-else
+	exchange.object(tags, json).observe
+elsif (OPTIONS["tag"]&.size || 0) > 0
 	tag = OPTIONS["tag"].map { |tag| JSON.load(tag) }
-	hakuban.tag(tag[0]).observe
+	exchange.tag(tag[0]).observe
+else
+	puts "I have no idea what to observe :(\nPlease use -o or -t, or both."
+	exit 1
 end		
 
 
-def print_event(descriptor, event, more)
-	if $subsequent 
-		puts ','
-	else
-		$subsequent = true
-	end
-	puts '{'
-	puts '"event": "%s",'%[event]
-	puts '"descriptor_json": %s,'%[JSON.dump(descriptor.json)]
-	puts '"descriptor_tags": [%s],'%[descriptor.tags.map { |tag| JSON.dump(tag.json) }.join(",")]
-	puts more  if more
-	puts '}'
+def event_description(descriptor, event)
+	[
+		'',
+		'Event: %s'%[event],
+		'Descriptor JSON: %s'%[JSON.dump(descriptor.json)],
+		'Descriptor tags: [%s]'%[descriptor.tags.map { |tag| JSON.dump(tag.json) }.join(", ")],
+	].join("\n")
 end
 
 
-puts "["
-
-contract = observe_contract.manage.with_thread { |object|
-	print_event(object.descriptor, "create", nil)
-	while object.next_change
-		print_event(object.descriptor, "change", 
-			if state = object.state
-				[
-					'"version": %s,'%[JSON.dump(state.version)],
-					'"last_sync_ms_ago": %s,'%[JSON.dump(state.synchronized)],
-					'"data": %s,'%[JSON.dump(state.data)],
-				].join("\n")
+threads = Set.new
+threads << Thread.new {
+	while new_states_stream = observe_contract.next
+		Thread.new(new_states_stream) { |states_stream|
+			threads.add(Thread.current)
+			puts event_description(states_stream.descriptor, "create")
+			while state = states_stream.next
+				puts event_description(states_stream.descriptor, "change") +  
+					[
+						'',
+						'Version": %s'%[JSON.dump(state.version)],
+						'Last_sync_us_ago": %s'%[JSON.dump(state.synchronized_us_ago)],
+						'Data: %s'%[JSON.dump(state.data)],
+					].join("\n")
 			end
-		)
+			puts event_description(states_stream.descriptor, "drop")
+			states_stream.drop
+			threads.delete(Thread.current)
+		}
 	end
-	print_event(object.descriptor, "drop", nil)
 }
 
 $stdin.read(1)
-puts "]"
+
+observe_contract.terminate
+threads.each { |thread| thread.join }

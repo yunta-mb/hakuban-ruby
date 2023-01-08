@@ -8,14 +8,14 @@ module Hakuban
 		end
 
 
-		def start(hakuban)
-			@contracts.concat([init(hakuban)])
+		def start(exchange)
+			@contracts.concat([init(exchange)])
 			@contracts.flatten!
 			@contracts.compact!
 			@contracts.uniq!
 		end
 
-		def init(hakuban)
+		def init(exchange)
 			raise "Hakuban::Engine::init is a pure virtual function, descendants should bring their own implementation"
 		end
 

@@ -1,21 +1,35 @@
 require 'hakuban'
+include Hakuban
 
+COUNT=10000
 
-node = LocalNode.new
-connector = WebsocketConnector.new("ws://localhost:3001#diff-request=false,diff-produce=false").start(node)
-object_observe = node.object([], ARGV[0]).observe
-object_observe.send_events_to(object_observe_events = Queue.new)
-object_observe_events.shift
-object_expose = node.object([], ARGV[1]).expose
-while not object_expose.assigned; end
-100000.times { |i|
-	print "."
-	object_expose.state([i], [], "data#{i}")
-	loop {
-		(state = object_observe.state)
-		break  if (state.data == "data#{i}" and state.version == [i]) or (state.data == "data#{i+1}" and state.version == [i+1])
-		object_observe_events.shift
-	}
+exchange = LocalExchange.new
+#connector = WebsocketConnector.new(exchange, "ws://localhost:3001#diff-request=false,diff-produce=false")
+connector = WebsocketConnector.new(exchange, "ws://localhost:3001#nodelay=true")
+object_observe_contract = exchange.object([], ARGV[0]).observe
+object_expose_contract = exchange.object([], ARGV[1]).expose
+
+object_state_sink = object_expose_contract.next
+
+puts "Starting"
+last_received_version = -1
+object_state_stream = nil
+started_at = Time.new
+t_send = 0
+t_receive = 0
+COUNT.times { |i|
+	#print "."
+	t = Time.new
+	object_state_sink.send(ObjectState.new([i], "data#{i}"))
+	t_send += Time.new - t
+	object_state_stream ||= object_observe_contract.next
+	while last_received_version < i
+		t = Time.new
+		last_received_version = object_state_stream.next.version[0]
+		t_receive += Time.new - t
+	end
+
 }
-sleep 1
+t_total = Time.new - started_at
+puts "Send time #{t_send}, Receive time #{t_receive}, Total time: #{t_total}, Per iteration: #{t_total/COUNT}, Loops per second: #{COUNT/t_total}"
 

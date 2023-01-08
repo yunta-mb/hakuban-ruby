@@ -7,7 +7,13 @@
 /spec/reports/
 /tmp/
 /vendor/
+/node_modules/
 
 hakuban-*.gem
 # rspec failure tracking
 .rspec_status
+
+libhakuban.so
+
+/bin/rspec
+Gemfile.lock

@@ -1,41 +1,92 @@
+require 'hakuban'
 
-RSpec.describe Hakuban::ObjectExpose do
+
+RSpec.describe Hakuban::ObjectExposeContract do
 
 	it "can be created and dropped" do
-		node = Hakuban::LocalNode.new
-		object_expose = node.object([],"xxx").expose
+		exchange = Hakuban::LocalExchange.new
+		object_expose = exchange.object([],"xxx").expose
 		object_expose.drop
 	end
 
-	it "can successfully change object state" do
-		node = Hakuban::LocalNode.new
-		object_expose = node.object([],"xxx").expose
-		object_observe = node.object([], "xxx").observe
-		expect(object_expose.set_object_state([1], "data")).to be true
-		state = object_observe.object_state
-		expect(state.data).to eq "data"
-		expect(state.version).to eq [1]
-	end
 
 	it "receives events" do
-		node = Hakuban::LocalNode.new
-		object_expose_events = []
-		object_expose = node.object([], "xxx").expose
+		exchange = Hakuban::LocalExchange.new
+		
+		thread = Thread.new {
+			object_observe = exchange.object([], "xxx").observe
+			object_state_stream = object_observe.next
+			assert_order 3
+			state = object_state_stream.next
+			assert_order 4
+			sleep 2
+			assert_order 6
+			object_observe.drop
+			object_state_stream.drop			
+		}
 
-		object_expose_events = Queue.new		
-		events = object_expose.new_callback_event_queue
-		events.callback_register { |descriptor, action| object_expose_events.push([action, descriptor]) }
+		sleep 0.1
+		assert_order 1
+		object_expose = exchange.object([], "xxx").expose
 
-		expect(object_expose_events.shift).to eq [:insert, object_expose.descriptor]
-		expect(object_expose.assignment).to be 0
+		object_state_sink = object_expose.next
+		assert_order 2
+		object_state_sink_params = object_state_sink.next
+		expect(object_state_sink_params).not_to be nil
+		expect(object_state_sink.descriptor.json).to eq "xxx"
+		object_state_sink.send(Hakuban::ObjectState.new("data"))
+		sleep 1
+		assert_order 5
+		object_state_sink_params = object_state_sink.next
+		expect(object_state_sink_params).to be nil
+		assert_order 7
+		thread.join
+	end
 
-		object_observe = node.object([], "xxx").observe
-		expect(object_expose_events.shift).to eq [:change, object_observe.descriptor]
-		expect(object_expose.assignment).to be > 0
+	it "can be desynchronized" do
+		exchange = Hakuban::LocalExchange.new
+		
+		handover = Queue.new
 
-		object_observe.drop
-		expect(object_expose_events.shift).to eq [:change, object_expose.descriptor]
-		expect(object_expose.assignment).to be 0
+		thread = Thread.new {
+			object_observe = exchange.object([], "xxx").observe
+			object_state_stream = object_observe.next
+			state = object_state_stream.next
+			expect(state.synchronized_us_ago).to eq 0
+			handover.pop
+			state = object_state_stream.next
+			expect(state.synchronized_us_ago).to be > 100000
+			object_observe.drop
+			object_state_stream.drop			
+		}
+
+		object_expose = exchange.object([], "xxx").expose
+		object_state_sink = object_expose.next
+		object_state_sink.send(Hakuban::ObjectState.new("data", version: [1]))
+		sleep 0.1
+		object_state_sink.desynchronize
+		sleep 0.1
+		handover.push true
+		thread.join
+	end
+
+	it "receives stream termination on contract termination" do  
+		exchange = Hakuban::LocalExchange.new
+		object_expose = exchange.object([], "xxx").expose		
+
+		thread = Thread.new {
+			assert_order 1
+			object_state_sink = object_expose.next
+			assert_order 3
+			expect(object_state_sink).to be_nil
+		}
+
+		sleep 0.1
+		assert_order 2
+		object_expose.terminate
+		sleep 0.1
+		assert_order 4
+		thread.join
 	end
 
 end

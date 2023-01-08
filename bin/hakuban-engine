@@ -1,7 +1,7 @@
 #!/bin/env ruby
 
 require 'slop'
-require 'hakuban/thread'
+require 'hakuban'
 require 'socket'
 
 STDOUT.sync = true
@@ -9,7 +9,7 @@ STDOUT.sync = true
 
 OPTIONS = Slop.parse { |o|
 	o.string '-c', '--connect', "Hakuban upstream address (default: ws://127.0.0.1:3001)", default: "ws://127.0.0.1:3001"
-	o.string '-n', '--name', "Node name (default: engine-PID)", default: "engine##{$$}@#{Socket.gethostname}"
+	o.string '-n', '--name', "Exchange name (default: engine-PID)", default: "engine##{$$}@#{Socket.gethostname}"
 	o.array '-e', '--engines', "engines to start, a glob pattern matched against class name (default: *)", delimiter: ",", default: ["*"]
 	o.bool '-d', '--debug', 'Show debug messages'
 	o.on '-h', '--help' do puts o; exit end
@@ -17,8 +17,8 @@ OPTIONS = Slop.parse { |o|
 
 
 Hakuban.logger_initialize("hakuban=debug")  if OPTIONS.debug?
-$hakuban = Hakuban::LocalNode.new(name: OPTIONS["name"])
-connector = Hakuban::WebsocketConnector.new($hakuban, OPTIONS["connect"])
+$exchange = Hakuban::LocalExchange.new(name: OPTIONS["name"])
+connector = Hakuban::WebsocketConnector.new($exchange, OPTIONS["connect"])
 
 	
 OPTIONS.arguments.each { |to_require|
@@ -31,9 +31,10 @@ started_engines = OPTIONS[:engines].map { |engine_name_pattern|
 	}
 }.flatten.uniq.map { |engine_class|
 	engine_class.new
-}.each { |engine|
-	engine.start($hakuban)
+}.map { |engine|
+	engine.start($exchange)
 	puts "Started engine: #{engine.class.name}"
+	engine
 }
 
 sleep

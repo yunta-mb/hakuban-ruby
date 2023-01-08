@@ -1,6 +1,10 @@
 # frozen_string_literal: true
 
-require "hakuban"
+
+require 'simplecov'
+SimpleCov.start do
+  skip_token 'unreachable'
+end
 
 RSpec.configure do |config|
   # Enable flags like --only-failures and --next-failure
@@ -12,4 +16,16 @@ RSpec.configure do |config|
   config.expect_with :rspec do |c|
     c.syntax = :expect
   end
-end
+
+  config.before(:each) do
+    @next_expected_order = 1
+  end
+
+  def assert_order(number)
+    raise "Expected assert_order(#{@next_expected_order}) to be called, but assert_order(#{number}) was called."  if not @next_expected_order == number
+    @next_expected_order += 1
+  end
+
+end 
+
+
