@@ -1,0 +1,61 @@
+#!/bin/env ruby
+
+require 'slop'
+require 'hakuban'
+require 'set'
+
+
+OPTIONS = Slop.parse { |o|
+	o.string '-c', '--connect', "Hakuban upstream address (default: ws://127.0.0.1:3001)", default: "ws://127.0.0.1:3001#name=observer"
+	o.string '-o', '--object', "Object descriptor"
+	o.array '-t', '--tag', "Tag descriptor(s)", delimiter: nil
+	o.bool '-d', '--debug', 'Show debug messages'
+	o.on '-h', '--help' do puts o; exit end
+}
+
+Hakuban.logger_initialize("hakuban=debug")  if OPTIONS.debug?
+exchange = Hakuban::Exchange.new()
+connector = Hakuban::WebsocketConnector.new(exchange, OPTIONS["connect"])
+
+observe_contract = if OPTIONS["object"]
+	json = JSON.load(OPTIONS["object"])
+	tags = OPTIONS["tag"].map { |tag| JSON.load(tag) }
+	exchange.object_observe_contract(tags, json).build
+elsif (OPTIONS["tag"]&.size || 0) > 0
+	tag = OPTIONS["tag"].map { |tag| JSON.load(tag) }
+	exchange.tag_observe_contract(tag[0]).build
+else
+	puts "I have no idea what to observe :(\nPlease use -o or -t, or both."
+	exit 1
+end		
+
+
+def event_description(descriptor, event)
+	[
+		'',
+		'Event: %s'%[event],
+		'Descriptor JSON: %s'%[JSON.dump(descriptor.json)],
+		'Descriptor tags: [%s]'%[descriptor.tags.map { |tag| JSON.dump(tag.json) }.join(", ")],
+	].join("\n")
+end
+
+
+observe_contract.for_each_concurrent { |states_stream|
+	puts event_description(states_stream.descriptor, "create")
+	states_stream.for_each { |state|
+		puts event_description(states_stream.descriptor, "change") +  
+		[
+			'',
+			'Version: %s'%[JSON.dump(state.version)],
+			'Last_sync_us_ago: %s'%[JSON.dump(state.synchronized_us_ago)],
+			'Data: %s'%[JSON.dump(state.data)],
+		].join("\n")
+	}
+	puts event_description(states_stream.descriptor, "drop")
+}
+
+
+
+sleep
+
+observe_contract.drop

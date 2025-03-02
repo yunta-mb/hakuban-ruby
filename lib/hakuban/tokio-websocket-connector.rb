@@ -21,12 +21,19 @@ module Hakuban
 
 	class WebsocketConnector < FFIObject
 
-		def initialize(local_exchange, url, &block)
-			pointer = local_exchange.with_pointer { |local_exchange_pointer| FFI::hakuban_tokio_websocket_connector_new(Tokio.pointer, local_exchange_pointer, url) }.unwrap
-			initialize_pointer(pointer, :hakuban_tokio_websocket_connector_drop, nil)
-			self.do_and_drop_or_return(&block)
+		def initialize(exchange, url, &block)
+			super()
+			Thread.handle_interrupt(Object => :never) {
+				pointer = exchange.with_pointer { |exchange_pointer| FFI::hakuban_tokio_websocket_connector_new(Tokio.pointer, exchange_pointer, url) }.unwrap
+				initialize_pointer(pointer, :hakuban_tokio_websocket_connector_drop, nil)
+				self.do_and_drop_or_return(&block)
+			}
 		end
 
 	end
 
+end
+
+def self.default_name
+	"#{Socket.gethostname}:#{File.basename(caller_locations(0..1)[1].path)}:#{$$}"
 end

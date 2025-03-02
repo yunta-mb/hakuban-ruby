@@ -8,45 +8,37 @@ module Hakuban
 
 		private_class_method :new
 
-		def initialize(pointer)
-			initialize_pointer(pointer, :hakuban_object_state_sink_drop, nil)
+
+		def initialize_from_ffi_pointer(pointer)
+			super(pointer, :hakuban_object_state_sink_drop, nil)
 		end
 
 
 		include Stream
 
 
-		def next(&block)
-			return nil  if ! pointer = FFI::FFIFutureReturningPointer.create_and_await(self) { |pointer| FFI::hakuban_object_state_sink_next(pointer) }.unwrap
-			ObjectStateSinkParams.send(:new, pointer).do_and_drop_or_return(&block)
-		rescue FFIObject::PointerAlreadyDropped
-		end
-
-
-		def current(&block)
-			return nil  if ! pointer = with_pointer { |pointer| FFI::hakuban_object_state_sink_current(pointer) }.unwrap
-			ObjectStateSinkParams.send(:new, pointer).do_and_drop_or_return(&block)
-		rescue FFIObject::PointerAlreadyDropped
+		def next(drop_at_the_end_of_block=true, &block)
+			process_item(
+				lambda { |pointer| FFI::hakuban_object_state_sink_next(pointer) },
+				lambda { |pointer| FFIObject::from_ffi_pointer(ObjectStateSinkParams, pointer) },
+				&block
+			)
 		end
 
 
 		def send(object_state)
-			FFI::FFIFutureReturningNothing.create_and_await(self)  { |pointer| 
-				object_state.with_pointer { |object_state_pointer| FFI::hakuban_object_state_sink_send(pointer, object_state_pointer) }
-			}.unwrap
-		rescue FFIObject::PointerAlreadyDropped
+			process_item(
+				lambda { |pointer| object_state.with_pointer { |object_state_pointer| FFI::hakuban_object_state_sink_send(pointer, object_state_pointer) } },
+				lambda { |_pointer| nil },
+				&lambda {}
+			)
 		end
 
 
 		def descriptor
-			Hakuban::ObjectDescriptor.send(:from_ffi_pointer, with_pointer { |pointer| FFI::hakuban_object_state_sink_descriptor(pointer) }) 
+			Hakuban::FFIObject.from_ffi_pointer(Hakuban::ObjectDescriptor, with_pointer { |pointer| FFI::hakuban_object_state_sink_descriptor(pointer) })
 		end
 		
-
-		def desynchronize
-			with_pointer { |pointer| FFI::hakuban_object_state_sink_desynchronize(pointer) }
-		rescue FFIObject::PointerAlreadyDropped
-		end
 
 	end
 
@@ -54,8 +46,8 @@ module Hakuban
 
 		private_class_method :new
 
-		def initialize(pointer)
-			initialize_pointer(pointer, :hakuban_object_state_sink_params_drop, :hakuban_object_state_sink_params_clone)
+		def initialize_from_ffi_pointer(pointer)
+			super(pointer, :hakuban_object_state_sink_params_drop, :hakuban_object_state_sink_params_clone)
 		end
 
 	end

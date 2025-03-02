@@ -4,4 +4,5 @@ source "https://rubygems.org"
 
 gemspec
 
-gem 'async', '~>2.3'  # only required by example bin
+#gem 'async', '~>2.21'  # only required by example bin
+

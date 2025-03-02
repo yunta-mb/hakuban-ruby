@@ -17,16 +17,22 @@ RSpec.describe Hakuban::TagDescriptor do
 		#TODO: check rss
 	end
 
-	# it "can be passed to and from ractor" do
-	# 	ractor = Ractor.new("ractor1") {
-	# 		Ractor.yield(Ractor.receive)
-	# 	}
-	# 	descriptor = Hakuban::TagDescriptor.new("xxx")
-	# 	x = descriptor.clone
-	# 	ractor.send(x)
-	# 	y = ractor.take()
-	# 	expect(x).to eq y
-	# end
+	it "can be passed to and from ractor" do
+		ractor = Ractor.new("ractor1") {
+			descriptor = Ractor.receive
+			pointer = descriptor.instance_variable_get("@pointer")
+			Ractor.yield(descriptor)
+			Ractor.yield(pointer)
+		}
+		descriptor = Hakuban::TagDescriptor.new("xxx")
+		ractor.send(descriptor)
+		descriptor_from_ractor = ractor.take()
+		descriptor_from_ractor_pointer = ractor.take()
+		expect(descriptor).to eq descriptor_from_ractor
+		expect(descriptor_from_ractor_pointer).not_to eq descriptor.instance_variable_get("@pointer")
+		expect(descriptor_from_ractor_pointer).not_to eq descriptor_from_ractor.instance_variable_get("@pointer")
+		expect(descriptor.instance_variable_get("@pointer")).not_to eq descriptor_from_ractor.instance_variable_get("@pointer")
+	end
 
 end
 
@@ -39,9 +45,9 @@ RSpec.describe Hakuban::ObjectDescriptor do
 
 
 	it "can be retrieved through ffi" do
-		exchange = Hakuban::LocalExchange.new
-		object_observe_contract = exchange.object(["a","b"],"xxx").observe
-		object_expose_contract = exchange.object(["a","b"],"xxx").expose
+		exchange = Hakuban::Exchange.new
+		object_observe_contract = exchange.object_observe_contract(["a","b"],"xxx").build
+		object_expose_contract = exchange.object_expose_contract(["a","b"],"xxx").build
 		object_state_sink = object_expose_contract.next
 		descriptor = object_state_sink.descriptor
 		expect(descriptor.json).to eq "xxx"

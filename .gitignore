@@ -17,3 +17,4 @@ libhakuban.so
 
 /bin/rspec
 Gemfile.lock
+.env

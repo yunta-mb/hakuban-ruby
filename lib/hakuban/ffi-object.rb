@@ -7,25 +7,40 @@ module Hakuban
 
 		class PointerAlreadyDropped < Exception; end
 
-		private def initialize_pointer(pointer, drop_fn, clone_fn)
-			@pointer, @drop_fn, @clone_fn = pointer.address, drop_fn, clone_fn
-			@mutex ||= Mutex.new
-			@drop_requested = false
-			@drop_locked_by = Set.new
-			@drop_locked_by_condvar = nil
-			ObjectSpace.define_finalizer(self, FFIObject::generate_finalizer(drop_fn, @pointer))
+		def initialize
+			@pointer_mutex = Mutex.new
+		end
+
+		private def initialize_from_ffi_pointer(pointer, drop_fn, clone_fn)
+			@pointer_mutex = Mutex.new
+			initialize_pointer(pointer, drop_fn, clone_fn)
 		end
 
 
+		def self.from_ffi_pointer(cls, pointer)
+			cls.allocate.tap { |new_instance| new_instance.initialize_from_ffi_pointer(pointer) }
+		end
+
+		private def initialize_pointer(pointer, drop_fn, clone_fn)
+			@pointer, @drop_fn, @clone_fn = pointer.address, drop_fn, clone_fn
+			ObjectSpace.define_finalizer(self, FFIObject::generate_finalizer(drop_fn, @pointer))
+		end
+		
+
 		def initialize_copy(original)
-			raise "#{self.class.name} can't be cloned. Consider making a new one instead."  if @clone_fn.nil?
-			@mutex.synchronize {
-				raise "#{self.class.name} can't be cloned after 'drop' has been called on it."  if @pointer.nil?
-				@pointer = FFI::method(@clone_fn).call(::FFI::Pointer.new(@pointer)).address 
-				@mutex = Mutex.new
-				@drop_requested = false
-				@drop_locked_by = Set.new
-				@drop_locked_by_condvar = nil
+			Thread.handle_interrupt(Object => :never) {
+				if @clone_fn.nil?
+					@pointer_mutex.synchronize {
+						raise PointerAlreadyDropped  if original.instance_variable_get(:@pointer).nil?
+						original.instance_variable_set(:@pointer, nil)
+						ObjectSpace.undefine_finalizer(original)
+					}
+				else
+					original.with_pointer { |pointer|
+						@pointer = FFI::method(@clone_fn).call(::FFI::Pointer.new(pointer)).address 
+					}
+				end
+				@pointer_mutex = Mutex.new
 				ObjectSpace.undefine_finalizer(self)
 				ObjectSpace.define_finalizer(self, FFIObject::generate_finalizer(@drop_fn, @pointer))
 			}
@@ -33,9 +48,12 @@ module Hakuban
 
 
 		def with_pointer
-			@mutex.synchronize {
-				raise PointerAlreadyDropped  if dropped?
-				yield ::FFI::Pointer.new(@pointer)
+			@pointer_mutex.synchronize {
+				if @pointer
+					yield ::FFI::Pointer.new(@pointer)
+				else
+					raise PointerAlreadyDropped
+				end
 			}
 		end
 
@@ -57,40 +75,20 @@ module Hakuban
 
 
 		def drop
-			@mutex.synchronize {
-				#TODO: wait here till dropped?
-				return  if @drop_requested
-				@drop_requested = true
-				@drop_locked_by.each { |queue| queue << :dropping }
-				@drop_locked_by_condvar ||= ConditionVariable.new
-				@drop_locked_by_condvar.wait(@mutex)  while @drop_locked_by.size > 0
-				return  if dropped?
-				ObjectSpace.undefine_finalizer(self)
-				FFI::method(@drop_fn).call(::FFI::Pointer.new(@pointer))
-				@pointer = @finalizer = nil
-			}
-		end
-
-
-		def drop_lock(queue)
-			@mutex.synchronize {
-				raise FFIObject::PointerAlreadyDropped  if @drop_requested
-				@drop_locked_by << queue
-			}
-			true
-		end
-
-
-		def drop_release(queue)
-			@mutex.synchronize {
-				@drop_locked_by.delete(queue)
-				@drop_locked_by_condvar.broadcast  if @drop_locked_by_condvar
+			@pointer_mutex.synchronize {
+				Thread.handle_interrupt(Object => :never) {
+					if !!@pointer
+						ObjectSpace.undefine_finalizer(self)
+						FFI::method(@drop_fn).call(::FFI::Pointer.new(@pointer))
+						@pointer = nil
+					end
+				}
 			}
 		end
 
 
 		def dropped?
-			@pointer.nil?
+			!@pointer
 		end
 
 
@@ -101,8 +99,9 @@ module Hakuban
 		end
 
 
-		def do_and_drop
-			Thread.handle_interrupt(Object => :never) {
+		# this should always be called with interrupts disabled, in the same section where pointer creation occurs
+		def do_and_drop_or_return(&block)
+			if block
 				begin
 					Thread.handle_interrupt(Object => :immediate) {
 						yield self
@@ -110,18 +109,10 @@ module Hakuban
 				ensure
 					self.drop
 				end
-			}
-		end
-
-
-		def do_and_drop_or_return(&block)
-			if block
-				do_and_drop(&block)
 			else
 				self
 			end
 		end
-
 		
 		def inspect
 			"#<#{self.class.name} #{self.dropped? ? "DROPPED" : "%016X"%@pointer}>"

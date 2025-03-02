@@ -11,7 +11,7 @@ end
 
 require_relative 'hakuban/contract.rb'
 require_relative 'hakuban/descriptor.rb'
-require_relative "hakuban/engine"
+require_relative "hakuban/engine.rb"
 require_relative 'hakuban/exchange.rb'
 require_relative 'hakuban/ffi-object.rb'
 require_relative 'hakuban/logger.rb'

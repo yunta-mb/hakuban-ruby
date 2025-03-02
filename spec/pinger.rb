@@ -3,11 +3,11 @@ include Hakuban
 
 COUNT=10000
 
-exchange = LocalExchange.new
+exchange = Exchange.new
 #connector = WebsocketConnector.new(exchange, "ws://localhost:3001#diff-request=false,diff-produce=false")
 connector = WebsocketConnector.new(exchange, "ws://localhost:3001#nodelay=true")
-object_observe_contract = exchange.object([], ARGV[0]).observe
-object_expose_contract = exchange.object([], ARGV[1]).expose
+object_observe_contract = exchange.object_observe_contract([], ARGV[0]).build
+object_expose_contract = exchange.object_expose_contract([], ARGV[1]).build
 
 object_state_sink = object_expose_contract.next
 

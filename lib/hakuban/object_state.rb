@@ -9,6 +9,7 @@ module Hakuban
 		class WrongFormatError < Exception; end
 
 		def initialize(data, version: nil, format: nil, synchronized_us_ago: 0, &block)
+			super()
 			if version.nil?
 				timestamp = Time.new
 				version = [0, timestamp.to_i, timestamp.nsec]
@@ -18,14 +19,19 @@ module Hakuban
 			@synchronized_us_ago = synchronized_us_ago
 			@data = data
 			@pointer = false
-			@mutex = Mutex.new
-			self.do_and_drop_or_return(&block)
+			Thread.handle_interrupt(Object => :never) {
+				self.do_and_drop_or_return(&block)
+			}
+		end
+
+		def initialize_from_ffi_pointer(pointer)
+			super(pointer, :hakuban_object_state_drop, :hakuban_object_state_clone)
 		end
 
 
+
 		def with_pointer
-			@mutex.synchronize {
-				raise PointerAlreadyDropped  if dropped?
+			@pointer_mutex.synchronize {
 				if @pointer == false
 					Hakuban::hakuban_initialize
 					version_pointer = ::FFI::MemoryPointer.new(:int64, @version.size)
@@ -39,13 +45,6 @@ module Hakuban
 				end
 				yield ::FFI::Pointer.new(@pointer)
 			}
-		end
-
-
-		private_class_method def self.from_ffi_pointer(pointer)
-			new_instance = allocate
-			new_instance.send(:initialize_pointer, pointer, :hakuban_object_state_drop, :hakuban_object_state_clone)
-			new_instance
 		end
 
 		def data
@@ -94,7 +93,7 @@ module Hakuban
 		end
 
 		def json_serialize
-			ObjectState.new(JSON.dump(data), version: version, format: format+["JSON"], synchronized_us_ago: synchronized_us_ago)
+			ObjectState.new(data.to_json, version: version, format: format+["JSON"], synchronized_us_ago: synchronized_us_ago)
 		end
 
 		def inspect
@@ -102,5 +101,5 @@ module Hakuban
 		end
 
 	end
-	
+
 end
