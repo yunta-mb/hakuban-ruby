@@ -74,6 +74,7 @@ module Hakuban
 
 		def with_capacity(capacity)
 			@capacity = capacity
+			self
 		end
 
 		def build(&block)
@@ -104,6 +105,7 @@ module Hakuban
 
 		def with_capacity(capacity)
 			@capacity = capacity
+			self
 		end
 
 		def build(&block)

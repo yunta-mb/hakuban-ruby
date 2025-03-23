@@ -21,4 +21,11 @@ RSpec.describe Hakuban::ObjectState do
 		expect(state.inspect).to match /ObjectState/
 	end
 
+	it "can serialize and deserialize nil to JSON" do
+		serialized = Hakuban::ObjectState.new(nil).json_serialize
+		expect(serialized.data).to eq "null"
+		deserialized = serialized.json_deserialize
+		expect(deserialized.data).to be_nil
+	end
+
 end
